@@ -1219,11 +1219,20 @@ export function importUpdates(person: string | null, list: ImportedIssue[]): num
   }).length;
 }
 
-/** The outside ids of a source's issues this person sees that are still open here (a run again asks for their state). */
+/** Outside ids of visible imports still open here or last seen open there. Check locally open ones first, so the
+ *  lookup budget for closures is not taken by ones the person already closed here. Once both are closed, the open
+ *  list of the provider is enough to notice a reopening. */
 export function openImported(person: string | null, source: 'linear' | 'github' | 'csv'): IssueExt[] {
   const f = load();
   const me = meOf(person);
-  return f.issues.filter((i) => i.ext?.[source] && !closed(i.status) && sees(f, me, i)).map((i) => i.ext!);
+  const openHere: IssueExt[] = [];
+  const openThere: IssueExt[] = [];
+  for (const i of f.issues) {
+    if (!i.ext?.[source] || !sees(f, me, i)) continue;
+    if (!closed(i.status)) openHere.push(i.ext);
+    else if (i.ext.state !== undefined && !closed(i.ext.state)) openThere.push(i.ext);
+  }
+  return openHere.concat(openThere);
 }
 
 /** How many to-dos from a source this person sees here, and how many of them are open (Settings › To-dos › Import). */

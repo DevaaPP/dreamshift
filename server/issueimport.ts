@@ -307,7 +307,7 @@ export async function importGithub(personId: string | null, repos: string[]): Pr
     const out = await ghApi(person, ['--paginate', `repos/${repo}/issues?state=open&per_page=100`, '--jq', `.[] | select(.pull_request | not) | ${GH_ISSUE}`]);
     items.push(...lines<GithubIssue>(out).map((g) => fromGithub(repo, g, personOf)));
   }
-  // Imported before, still open here, no longer open there: ask each one's state (closed, or gone: left as it is).
+  // Imported before, still open here or last seen open there, missing from the open list: ask each one's state.
   const previous = openImported(personId, 'github').map((e) => e.github!);
   const gone = missingGithubIssues(list, items.map((x) => x.ext.github!), previous).slice(0, 200);
   for (const id of gone) {

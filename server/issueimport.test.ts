@@ -79,6 +79,26 @@ test('Linear again: an issue closed there is asked by id and closed here; a chan
   mock.restoreAll();
 });
 
+test('Linear again: a locally completed issue follows a close and later reopening there', async (t) => {
+  const row = { ...node(1), id: 'reopen-one', identifier: 'REO-1', team: { key: 'REO', name: 'Reopened team' } };
+  let remote = row;
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: { body: string }) => {
+    const { variables } = JSON.parse(init.body);
+    const nodes = variables.ids ? (variables.ids.includes(row.id) ? [remote] : []) : remote.state.type === 'completed' ? [] : [remote];
+    return Response.json({ data: { issues: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } });
+  });
+  const refresh = () => importLinear(null, 'lin_test', ['REO']);
+  assert.equal((await refresh()).added, 1);
+  issues.updateIssue({ person: null }, 'REO-1', { status: 'done' });
+  assert.equal((await refresh()).updated, 0, 'a local change stays while Linear has not changed');
+  remote = { ...row, state: { name: 'Done', type: 'completed' } };
+  assert.equal((await refresh()).updated, 0, 'already done here');
+  assert.equal(issues.openImported(null, 'linear').some((ext) => ext.linear === row.id), false, 'closed on both sides: no extra lookup');
+  remote = row;
+  assert.equal((await refresh()).updated, 1, 'Linear reopened the issue after closing it');
+  assert.equal(issues.findIssue(null, 'REO-1')?.status, 'backlog');
+});
+
 test('Linear again: an issue deleted or archived there is asked with the archived ones and closed here', async () => {
   mock.restoreAll();
   const one = (n: number, extra: object = {}) => ({ ...node(n), id: `t-${n}`, identifier: `TRA-${n}`, team: { key: 'TRA', name: 'Trash team' }, ...extra });
@@ -500,6 +520,30 @@ test('GitHub: an issue moved to another repository stays as it is, and never clo
   const { importGithub } = await import('./issueimport.ts');
   assert.equal((await importGithub(null, ['acme/moved'])).updated, 0);
   assert.deepEqual(issues.openImported(null, 'github').map((e) => e.github).filter((id) => id?.startsWith('acme/moved')), ['acme/moved#7', 'acme/moved#12']);
+});
+
+test('GitHub again: a locally completed issue follows a close and later reopening there', async () => {
+  const issue = { number: 17, title: 'Reopen release', state: 'open', labels: [], assignees: [],
+    url: 'https://github.com/acme/reopen/issues/17', created: '2026-01-01T00:00:00Z' };
+  const bin = path.join(dir, '.local', 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  function setRemote(state: 'open' | 'closed') {
+    const json = JSON.stringify({ ...issue, state });
+    fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\ncase "$*" in *repos/acme/reopen/issues?state=open*) ${state === 'open' ? `echo '${json}'` : ':'} ;; *repos/acme/reopen/issues/17*) echo '${json}' ;; esac\n`, { mode: 0o755 });
+  }
+  const { importGithub } = await import('./issueimport.ts');
+  const refresh = () => importGithub(null, ['acme/reopen']);
+  const get = () => issues.listIssues(null).issues.find((i) => i.ext?.github === 'acme/reopen#17')!;
+  setRemote('open');
+  assert.equal((await refresh()).added, 1);
+  issues.updateIssue({ person: null }, get().id, { status: 'done' });
+  assert.equal((await refresh()).updated, 0, 'a local change stays while GitHub has not changed');
+  setRemote('closed');
+  assert.equal((await refresh()).updated, 0, 'already done here');
+  assert.equal(issues.openImported(null, 'github').some((ext) => ext.github === 'acme/reopen#17'), false, 'closed on both sides: no extra lookup');
+  setRemote('open');
+  assert.equal((await refresh()).updated, 1, 'GitHub reopened the issue after closing it');
+  assert.equal(get().status, 'backlog');
 });
 
 test('CSV: a label or a group name cut at its limit is kept whole, never half an emoji', () => {
