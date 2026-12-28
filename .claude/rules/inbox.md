@@ -18,6 +18,7 @@ paths:
   - "web/inboxsearch.ts"
   - "web/inboxcalendar.ts"
   - "web/snippets.ts"
+  - "web/snippetcache.ts"
   - "web/sendlater.ts"
   - "web/slackview.ts"
 ---
@@ -67,6 +68,8 @@ Send timing (`server/inboxsend.ts`): the clock reads the cached outbox. Replies 
 The Inbox keeps at most 800 conversations (`keptThreads` in `web/inbox-rules.ts`, every `save` in `server/inbox.ts`): open ones and those a waiting send or reminder of the outbox needs go first, so a Send later or "Remind me if no reply" never loses its archived conversation. Test in `server/inboxsend.test.ts`.
 
 Who a reply goes to is fixed at Send, in the page (`sendIt` in `web/InboxPage.tsx`): the body (mail: `mailReplyFields`) and the Undo snapshot hold the id of the message To (mail, `answeredMessage`) or the named thread (Slack, `slackDmTarget`) came from. Without an id the send takes the newest message from someone else at the time it goes out. Never choose it on the server: it can have a newer mail the page has not shown yet. Tests in `web/inbox-rules.test.ts` and `server/inboxslack.test.ts`.
+
+The Snippets page and compose pickers use the same cache (`web/snippetcache.ts`). Every successful snippet save/delete, including Undo, refreshes that cache through the raw API; a read begun before the change never replaces the newer list. Tests in `web/snippetcache.test.ts`.
 
 The titles a snippet's `{first_name}` skips before a name (`TITLES`, `ARABIC_TITLES`, `DIPLOMA`, `ACADEMIC` and the degrees after it, `SUFFIX`, in `web/snippets.ts`) are frozen: a new title or a new language is a feature, not a bug fix; open an issue first and change the lists as one planned step, never one title per pull request.
 

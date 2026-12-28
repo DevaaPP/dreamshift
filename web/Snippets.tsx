@@ -7,42 +7,23 @@
 // - SnippetsPage (#/inbox/snippets): make, change and delete them.
 // ⌘K's Insert snippet goes to the compose the person typed in last (`activeBox`).
 import { escUsed } from "./typing.ts";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { api } from "./api.ts";
+import { getSnippets, reloadSnippets, snippetsNeedReload, subscribeSnippets } from "./snippetcache.ts";
 import { Button, Dialog, Empty, Highlight, IconButton, SearchEmpty, SearchField, Switch } from "./ui.tsx";
 import { I } from "./icons.tsx";
 import { useT } from "./i18n.ts";
 import { Page } from "./Page.tsx";
 import { fillSnippet, fillText, insertAt, matchSnippets, nextField, snippetTrigger, varsFor, varsIn, type Snippet } from "./snippets.ts";
 
-// ---- The person's snippets, read once and again after each change ----
-
-type State = { list: Snippet[]; myName: string; loaded: boolean };
-let state: State = { list: [], myName: "", loaded: false };
-const subs = new Set<(s: State) => void>();
-let loading: Promise<void> | null = null;
-/** Reads the snippets again (after a change, or when a picker opens and the list is older than a minute). */
-export function reloadSnippets(): Promise<void> {
-  return (loading ??= api.snippets().then(
-    (r) => {
-      loading = null;
-      readAt = Date.now();
-      state = { list: r.snippets, myName: r.myName, loaded: true };
-      for (const f of subs) f(state);
-    },
-    () => void (loading = null),
-  ));
-}
-let readAt = 0;
-function useSnippets(): State {
-  const [s, setS] = useState(state);
+// The shared list is used by both the page and every compose picker.
+function useSnippets() {
+  const state = useSyncExternalStore(subscribeSnippets, getSnippets);
   useEffect(() => {
-    subs.add(setS);
-    if (!state.loaded || Date.now() - readAt > 60_000) void reloadSnippets();
-    return () => void subs.delete(setS);
+    if (snippetsNeedReload()) void reloadSnippets();
   }, []);
-  return s;
+  return state;
 }
 
 /** What a compose gets from a picked snippet besides its text (the compose decides what it can take). */
@@ -318,7 +299,7 @@ export function SaveSnippet({ initial, onClose }: { initial: Partial<Snippet>; o
     setBusy(true);
     const s = { name, body: initial.body ?? "", ...(keep ? { subject: initial.subject, to: initial.to, cc: initial.cc, bcc: initial.bcc } : {}) };
     api.saveSnippet(s).then(
-      () => (void reloadSnippets(), onClose()),
+      () => onClose(),
       (e: Error) => (setBusy(false), setErr(e.message)),
     );
   };
@@ -397,7 +378,6 @@ export function SnippetsPage({ onBack, flash }: { onBack: () => void; flash: (m:
       (r) => {
         setBusy(false);
         setEdit(null);
-        void reloadSnippets();
         flash(edit.id ? tr("Saved the snippet {name}", { name: r.snippet.name }) : tr("Made the snippet {name}", { name: r.snippet.name }), { undo: true });
       },
       (e: Error) => (setBusy(false), flash(e.message)),
@@ -405,7 +385,7 @@ export function SnippetsPage({ onBack, flash }: { onBack: () => void; flash: (m:
   };
   const remove = (s: Snippet) =>
     api.deleteSnippet(s.id).then(
-      () => (void reloadSnippets(), setEdit(null), flash(tr("Deleted the snippet {name}", { name: s.name }), { undo: true })),
+      () => (setEdit(null), flash(tr("Deleted the snippet {name}", { name: s.name }), { undo: true })),
       (e: Error) => flash(e.message),
     );
 

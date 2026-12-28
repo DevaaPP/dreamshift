@@ -929,6 +929,17 @@ export type OutsideSession = { engine: SessionEngine; id: string; cwd: string | 
 export type SessionSource = { id: string; name: string; computer: boolean; sessions: OutsideSession[]; error?: string };
 export type SessionPick = { from: string; engine: SessionEngine; id: string };
 
+// Snippet changes (including Undo's plainApi calls) refresh the same list on the page and in compose.
+const snippetListeners = new Set<() => void>();
+export function onSnippetsChanged(fn: () => void): () => void {
+  snippetListeners.add(fn);
+  return () => void snippetListeners.delete(fn);
+}
+function snippetsChanged<T>(result: T): T {
+  for (const fn of snippetListeners) fn();
+  return result;
+}
+
 const rawApi = {
   upload,
   voice,
@@ -1292,8 +1303,8 @@ const rawApi = {
   inboxCompose: (mail: { key?: string; source: string; to: string; cc?: string; bcc?: string; subject?: string; text: string }) => call<{ ok: boolean; messageId?: string; url?: string; to?: string[]; thread?: InboxThread }>('POST', '/api/inbox/compose', mail),
   // Snippets (docs/inbox.md "Snippets", web/Snippets.tsx): the person's saved texts, inserted in any compose with ⌘; or ";name".
   snippets: () => call<{ snippets: import('./snippets.ts').Snippet[]; myName: string }>('GET', '/api/snippets'),
-  saveSnippet: (s: Partial<import('./snippets.ts').Snippet> & { name: string; body: string }) => call<{ snippet: import('./snippets.ts').Snippet; before: import('./snippets.ts').Snippet | null }>('POST', '/api/snippets', s),
-  deleteSnippet: (snippetId: string) => call<{ snippet: import('./snippets.ts').Snippet }>('DELETE', `/api/snippets/${encodeURIComponent(snippetId)}`),
+  saveSnippet: (s: Partial<import('./snippets.ts').Snippet> & { name: string; body: string }) => call<{ snippet: import('./snippets.ts').Snippet; before: import('./snippets.ts').Snippet | null }>('POST', '/api/snippets', s).then(snippetsChanged),
+  deleteSnippet: (snippetId: string) => call<{ snippet: import('./snippets.ts').Snippet }>('DELETE', `/api/snippets/${encodeURIComponent(snippetId)}`).then(snippetsChanged),
   /** `cards`: also my done cards' to-dos (they are issues too; older phone apps leave them out). */
   todos: async (cards = false) => {
     const data = await call<{ todos?: unknown; groups?: unknown } | null>('GET', cards ? '/api/todos?cards=1' : '/api/todos');
