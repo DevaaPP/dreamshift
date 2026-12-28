@@ -35,6 +35,7 @@ import type { BotTemplate } from "./Bots.tsx";
 import type { BuildExtra } from "./HireBot.tsx";
 import { lazyPage, PageSkeleton } from "./lazypage.tsx";
 import { escUsed } from "./typing.ts";
+import { projectNamed } from './sidesort.ts';
 
 const InlineHireBot = lazyPage(() => import("./HireBot.tsx").then((m) => m.HireBot), <PageSkeleton kind="hire" />);
 
@@ -409,7 +410,7 @@ export function NewSession({ onCancel, onStart, waiting, voiceOutbox = [], disca
     if (Object.keys(pickedTraits).length) Object.assign(modelFields, { traits: pickedTraits });
     if (isAutoPick(useModel) && autoMode) Object.assign(modelFields, { routeMode: autoMode });
     const about = clipDots(firstLine, 120);
-    const projectId = projects.find((p) => p.name === project)?.id;
+    const projectId = projectNamed(projects, project)?.id;
     const body = incognito ? { cwd: '', ...modelFields, incognito: true, id } : { cwd, ...modelFields, place: placeId, id, ...(projectId ? { projectId } : {}), ...(cron ? { repeat: { cron, about }, tz: Intl.DateTimeFormat().resolvedOptions().timeZone } : {}) };
     files.clear();
     if (!incognito) {
@@ -652,7 +653,7 @@ export function NewSession({ onCancel, onStart, waiting, voiceOutbox = [], disca
                     if (e.key === 'Enter') {
                       e.preventDefault();
                       const n = newProject.trim();
-                      if (n) setProject(n);
+                      if (n) setProject(projectNamed(projects, n)?.name ?? n);
                       setNewProject(null);
                       textRef.current?.focus();
                     }
