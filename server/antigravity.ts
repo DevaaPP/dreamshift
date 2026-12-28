@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { EventEmitter } from 'node:events';
+import { ChildProcess } from 'node:child_process';
 import type { Readable, Writable } from 'node:stream';
 import { recordRawEvent } from './engines/rawrecord.ts';
 import { AGENT_SIGNED_OUT, AGY_WAITING, acpFailure } from './turnfailure.ts';
@@ -233,6 +234,8 @@ export class Acp {
   private next = 0;
   private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private exited: Error | null = null;
+  /** A local process exited but its stdout/stderr may still have responses to earlier requests. */
+  private exiting: Error | null = null;
   stderr = '';
   private child: AcpChild;
   /** Id of the newest request this client sent (a detach keeps it: the prompt's answer comes after the restart). */
@@ -260,7 +263,25 @@ export class Acp {
     };
     child.stderr?.on('data', err);
     child.on('stderr', err);
-    child.on('exit', (code, signal) => this.fail(Object.assign(new Error(this.why(code, signal)), { exited: true })));
+    const ended = (code: number | null, signal: NodeJS.Signals | null) => Object.assign(new Error(this.why(code, signal)), { exited: true });
+    if (child instanceof ChildProcess) {
+      // Node emits exit before its pipes are drained. A complete prompt answer may still be in stdout (also through
+      // a wrapper or SSH). Refuse new requests now, but settle existing ones after close, with the final stderr.
+      let drain: NodeJS.Timeout | undefined;
+      child.once('exit', (code, signal) => {
+        this.exiting = ended(code, signal);
+        this.session.on({ type: 'exit' });
+        // A descendant can keep a pipe open even after the agent exits. Never leave a turn waiting forever.
+        drain = setTimeout(() => this.fail(ended(code, signal)), 5000).unref();
+      });
+      child.once('close', (code, signal) => {
+        clearTimeout(drain);
+        this.fail(ended(code, signal));
+      });
+    } else {
+      // Relay and computer children emit exit only after delivering their output, and a relay emits no close.
+      child.on('exit', (code, signal) => this.fail(ended(code, signal)));
+    }
     child.on('error', (e) => this.fail(e));
     child.stdin!.on('error', () => {}); // EPIPE after the agent ended: the exit above says why
   }
@@ -324,11 +345,11 @@ export class Acp {
   }
 
   private send(m: Msg) {
-    if (!this.exited) this.child.stdin!.write(`${JSON.stringify(m)}\n`);
+    if (!this.exited && !this.exiting) this.child.stdin!.write(`${JSON.stringify(m)}\n`);
   }
 
   request<T = Record<string, unknown>>(method: string, params: Record<string, unknown>): Promise<T> {
-    if (this.exited) return Promise.reject(this.exited);
+    if (this.exited || this.exiting) return Promise.reject(this.exited ?? this.exiting);
     const id = ++this.next;
     this.lastId = id;
     if (method === 'session/prompt') this.prompting(id);
@@ -350,7 +371,7 @@ export class Acp {
   adopt<T = Record<string, unknown>>(id: number, next = id): Promise<T> {
     this.next = Math.max(this.next, next, id);
     this.lastId = id;
-    if (this.exited) return Promise.reject(this.exited);
+    if (this.exited || this.exiting) return Promise.reject(this.exited ?? this.exiting);
     this.prompting(id);
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject });

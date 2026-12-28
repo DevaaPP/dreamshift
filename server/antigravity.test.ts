@@ -205,6 +205,24 @@ test('Acp: requests, updates, agent requests, errors and the exit of the agent',
   await assert.rejects(acp.request('initialize', {}), /Antigravity ended/);
 });
 
+test('Acp: a final prompt answer arriving after the wrapper exits is not lost', async (t) => {
+  // A wrapper can exit before a child with inherited stdout finishes writing the last response.
+  const script = `const {spawn}=require('node:child_process');
+const readline=require('node:readline');
+readline.createInterface({input:process.stdin}).once('line', line=>{
+  const {id}=JSON.parse(line);
+  const response=JSON.stringify({jsonrpc:'2.0',id,result:{stopReason:'end_turn',usage:{totalTokens:42}}})+'\\n';
+  spawn(process.execPath,['-e','setTimeout(()=>process.stdout.write(process.argv[1]),50)',response],{stdio:['ignore','inherit','inherit']}).unref();
+  process.exit(0);
+});`;
+  const child = spawn(process.execPath, ['-e', script], { stdio: ['pipe', 'pipe', 'pipe'] });
+  t.after(() => child.kill());
+  const acp = new Acp(child, () => {});
+  const prompt = acp.request<AcpPromptResult>('session/prompt', {});
+  await assert.doesNotReject(async () => assert.deepEqual(await prompt, { stopReason: 'end_turn', usage: { totalTokens: 42 } }));
+  await assert.rejects(acp.request('session/prompt', {}), /Antigravity ended/);
+});
+
 test('the bridge forwards MCP lines to the Dreamshift endpoint with the token, and answers errors itself', async () => {
   const seen: { headers: http.IncomingHttpHeaders; body: string }[] = [];
   const server = http.createServer((req, res) => {
