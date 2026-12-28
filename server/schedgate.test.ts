@@ -340,3 +340,39 @@ test('a pending gate cannot start a paused or deleted routine, or one with a new
     store.deleteTask(task.id);
   }
 });
+
+test('an asynchronous gate rechecks the Bot AI spend limit before launching', async () => {
+  const { gated, botAiLimitReached } = await import('./runner.ts');
+  const { botFrom } = await import('./bots.ts');
+  const task = store.createTask({ prompt: 'Review open changes', cwd: dir, model: 'sonnet' });
+  const worker = store.createTask({ prompt: 'Review a change', cwd: dir, model: 'sonnet', parentTaskId: task.id });
+  const bot = botFrom({ name: 'Reviewer', job: 'Review changes', aiLimit: { mode: 'spend', usd: 1 } }, null, task.id);
+  assert.ok(!('error' in bot));
+  const lastRunAt = Date.now() - 60_000;
+  const job = { id: 'review', cron: '0 9 * * *', prompt: 'check', gate: 'true', nextRunAt: Date.now() + 3600_000, lastRunAt };
+  store.updateTask(task.id, { status: 'input', pending: null, bot, workflow: { jobs: [job] } });
+  assert.equal(botAiLimitReached(task), false);
+  let finish!: (result: ReturnType<typeof r>) => void;
+  const result = new Promise<ReturnType<typeof r>>((resolve) => { finish = resolve; });
+  let launches = 0;
+  const checking = gated(task, job, () => result, () => { launches++; });
+
+  const at = Date.now();
+  const usage = path.join(process.env.TASKDESK_DATA!, 'usage');
+  fs.mkdirSync(usage, { recursive: true });
+  fs.appendFileSync(path.join(usage, new Date(at).toISOString().slice(0, 10) + '.jsonl'),
+    JSON.stringify({ t: at, task: worker.id, k: 'task', v: 'anthropic', m: 'claude-sonnet-4-6', i: 1_000_000, o: 200_000, cr: 0, cw: 0 }) + '\n');
+  assert.equal(botAiLimitReached(task), true, 'worker used the rest of the budget while the gate was running');
+  finish(r(0));
+  await checking;
+  assert.equal(launches, 0, 'the automatic run must not start after reaching the configured limit');
+  assert.equal(store.getTask(task.id)!.workflow!.jobs[0].lastRunAt, lastRunAt, 'no AI run took place');
+  assert.ok(store.getEvents(task.id).some(e => e.kind === 'activity' && e.text.includes('AI usage limit')));
+  // Raising the limit allows the next automatic run as usual.
+  store.updateTask(task.id, { bot: { ...bot, aiLimit: { mode: 'spend', usd: 100 } } });
+  assert.equal(botAiLimitReached(task), false);
+  await gated(task, job, async () => r(0), () => { launches++; });
+  assert.equal(launches, 1);
+  store.deleteTask(worker.id);
+  store.deleteTask(task.id);
+});

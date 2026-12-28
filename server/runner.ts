@@ -9117,6 +9117,13 @@ export async function gated(t: Task, job: WorkflowJob, check = runGate, launch =
   }
   // The gate took a while: the person or another turn may have come first.
   if (!freeForRun(now)) return;
+  // A Bot's worker can use the rest of its allowance while the gate is running, or the person can lower its limit.
+  // The check at the start of tick is not enough: recheck before an automatic run spends any more.
+  if (now.bot?.aiLimit && botAiLimitReached(now, at)) {
+    patchJob({ lastCheckAt: at });
+    noteAiLimitPaused(now, at);
+    return;
+  }
   patchJob({ lastCheckAt: at, lastRunAt: at, skips: 0 });
   launch(t.id, current, d.note);
 }
