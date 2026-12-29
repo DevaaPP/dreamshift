@@ -234,6 +234,7 @@ targets:
         buildPhase: resources
       - path: ../web/draftplace.cases.json  # where a New chat runs (DraftPlace in NewTaskDrafts.swift), the same cases as web/newdraft.test.ts
         buildPhase: resources
+      - path: ../web/draftopen.cases.json  # project-specific waiting drafts (WaitingDraft.take)
       - path: ../web/draftback.cases.json  # what a draft keeps when New chat closes (WaitingDraft.back), the same cases as web/newdraft.test.ts
         buildPhase: resources
       - path: ../web/draftmerge.cases.json  # a text that comes back into the reply box (Drafts.merge), the same cases as web/draftmerge.test.ts

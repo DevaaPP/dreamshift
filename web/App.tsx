@@ -691,8 +691,11 @@ export function App() {
   // Starts still sending or recovering (their project and schedule): a reload now puts the draft back under New task, not under a task that
   // may never exist (keepDraft, #2976).
   const starting = useRef(new Map<string, PendingStart>());
-  const takeDraft = useCallback((draft: Draft) => {
-    setWaiting((list) => list.filter((d) => d !== draft));
+  const takeDraft = useCallback((taken: Draft | null, parked: Draft | null) => {
+    setWaiting((list) => {
+      const rest = list.filter((d) => d !== taken);
+      return parked ? [parked, ...rest] : rest;
+    });
   }, []);
   // Report a bug (web/BugReport.tsx): open with its picture, taken before the dialog shows.
   const [report, setReport] = useState<ReportOpen | null>(null);
